@@ -26,6 +26,52 @@ SIGNALS = re.compile(
 SKIP_MARK = "无需记忆"
 SYSTEM_REMINDER = re.compile(r"<system-reminder>.*?(</system-reminder>|$)", re.S)
 USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+HERDR_TEAM_NAME_RE = re.compile(r"^(?:i\d+|new|delivery)-")
+HERDR_TEAM_PROMPT_PREFIXES = (
+    "[GitLab 收件箱]",
+    "你是这项需求的 Herdr 调度者",
+)
+
+
+def is_herdr_team_pane(user, cwd):
+    """Herdr 团队成员与调度者窗格由协议和调度者驱动，不做交互式回合末尾记忆检查，避免把成员主汇报顶成「无需记忆」。"""
+    stripped = (user or "").lstrip()
+    if stripped.startswith(HERDR_TEAM_PROMPT_PREFIXES):
+        return True
+    if os.environ.get("HERDR_ENV") != "1":
+        return False
+    pane_id = os.environ.get("HERDR_PANE_ID") or ""
+    hwf_home = os.environ.get("HWF_HOME") or os.path.expanduser("~/.hwf")
+    state_dir = os.environ.get("HWF_STATE_DIR") or os.path.join(hwf_home, "state")
+    if pane_id:
+        members_path = os.path.join(state_dir, "members.json")
+        try:
+            with open(members_path, encoding="utf-8") as handle:
+                members = json.load(handle)
+            if isinstance(members, dict) and pane_id in members:
+                return True
+        except (OSError, ValueError):
+            pass
+    wt_root = os.path.realpath(os.environ.get("HWF_WORKTREE_ROOT") or os.path.expanduser("~/.herdr/worktrees"))
+    if cwd:
+        real_cwd = os.path.realpath(cwd)
+        if real_cwd == wt_root or real_cwd.startswith(wt_root + os.sep):
+            return True
+    if pane_id:
+        herdr_bin = os.environ.get("HERDR_DISCOVERY_BIN") or os.environ.get("HERDR_BIN_PATH") or "herdr"
+        try:
+            proc = subprocess.run(
+                [herdr_bin, "agent", "list"], capture_output=True, text=True, timeout=3, check=False
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                agents = json.loads(proc.stdout).get("result", {}).get("agents", [])
+                for agent in agents:
+                    if agent.get("pane_id") == pane_id:
+                        name = str(agent.get("name") or "")
+                        return bool(HERDR_TEAM_NAME_RE.match(name))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return False
 
 
 def load_resolver():
@@ -149,6 +195,8 @@ def memory_changed_since(timestamp):
 
 def check(user, at, assistant, cwd):
     if not user or at is None or len(user) > MAX_MESSAGE_CHARS:
+        return ""
+    if is_herdr_team_pane(user, cwd):
         return ""
     project = load_resolver()(cwd)
     if not project:
