@@ -46,6 +46,7 @@ class RenderDecisionHtmlTests(unittest.TestCase):
         self.assertIn("rule-a.md", doc)
         self.assertIn("keep-a.md", doc)
         self.assertIn("buildPromptText", doc)
+        self.assertNotIn("prefers-color-scheme: dark", doc)
         # 确认 </script> 已转义，不会打断内联脚本块
         self.assertNotIn("</script><script>alert(1)", doc)
         self.assertIn("<\\/script>", doc)

@@ -20,7 +20,12 @@ link() {
 }
 
 for skill in "$SRC"/skills/*/; do
+  [ -d "$skill" ] || continue
   name=$(basename "$skill")
   link "$SRC/skills/$name" "$HOME/.agents/skills/$name"
-  link "$HOME/.agents/skills/$name" "$HOME/.claude/skills/$name"
+  link "$SRC/skills/$name" "$HOME/.claude/skills/$name"
+  link "$SRC/skills/$name" "$HOME/.codex/skills/$name"
+  if [ -d "$HOME/.qwen" ]; then
+    link "$SRC/skills/$name" "$HOME/.qwen/skills/$name"
+  fi
 done

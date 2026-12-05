@@ -55,6 +55,14 @@ def normalize_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
             suggested = str(raw.get("action") or "保留").strip()
             if suggested not in ACTION_CHOICES:
                 suggested = "改写"
+            content_text = str(raw.get("content") or "")
+            if not content_text:
+                cand = Path.home() / ".agents" / "memory" / name / file_name
+                if cand.is_file():
+                    try:
+                        content_text = cand.read_text(encoding="utf-8")[:6000]
+                    except OSError:
+                        content_text = ""
             items_out.append({
                 "id": f"m-{item_seq}",
                 "project": name,
@@ -65,6 +73,7 @@ def normalize_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "reason": str(raw.get("reason") or ""),
                 "target": str(raw.get("target") or ""),
                 "proposed_text": str(raw.get("proposed_text") or ""),
+                "content": content_text,
             })
         total = int(proj.get("total") or (len(keep_files) + len(items_out)))
         projects.append({
@@ -84,7 +93,7 @@ def normalize_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def render_decision_html(payload: Mapping[str, Any]) -> str:
-    """渲染单文件暗/亮自适应交互式记忆升格决策页。"""
+    """渲染单文件浅色交互式记忆升格决策页。"""
     data = normalize_payload(payload)
     e = html.escape
     projects = data["projects"]
@@ -125,9 +134,14 @@ def render_decision_html(payload: Mapping[str, Any]) -> str:
             if it["target"] or it["proposed_text"]:
                 target_line = f"<div class='meta-line'><b>目标位置：</b><code>{e(it['target'])}</code></div>" if it["target"] else ""
                 prop_block = f"<pre class='proposed'>{e(it['proposed_text'])}</pre>" if it["proposed_text"] else ""
-                extra_html = (
+                extra_html += (
                     f"<details class='detail-box'><summary>查看拟写入目标与原文</summary>"
                     f"{target_line}{prop_block}</details>"
+                )
+            if it.get("content"):
+                extra_html += (
+                    f"<details class='detail-box'><summary>查看原记忆条目全文</summary>"
+                    f"<pre class='proposed'>{e(it['content'])}</pre></details>"
                 )
             cards.append(
                 f"<article class='item-card' data-id='{e(it['id'])}' data-project='{e(p['name'])}' "
@@ -148,13 +162,18 @@ def render_decision_html(payload: Mapping[str, Any]) -> str:
             )
 
         body_html = "".join(cards) or "<p class='empty'>该项目没有待拍板的变动条目。</p>"
-        sections.append(
-            f"<section class='proj-sec' data-proj-sec='{e(p['name'])}'>"
-            f"<div class='sec-head'><h2>项目：{e(p['name'])}（待拍板 {len(p['items'])} 条）</h2>"
+        sec_tools = (
             f"<div class='sec-tools'>"
             f"<button type='button' class='mini-btn' data-proj-follow='{e(p['name'])}'>本项目全部照办</button>"
             f"<button type='button' class='mini-btn' data-proj-keep='{e(p['name'])}'>本项目全部先保留</button>"
-            f"</div></div>"
+            f"</div>"
+            if p["items"]
+            else ""
+        )
+        sections.append(
+            f"<section class='proj-sec' data-proj-sec='{e(p['name'])}'>"
+            f"<div class='sec-head'><h2>项目：{e(p['name'])}（待拍板 {len(p['items'])} 条）</h2>"
+            f"{sec_tools}</div>"
             f"{keep_html}{body_html}</section>"
         )
 
@@ -173,18 +192,19 @@ def demo_payload() -> dict[str, Any]:
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "projects": [
             {
-                "name": "web-v1",
-                "total": 12,
-                "keep_files": ["user-profile-jiahui.md", "canvas-v2-wasm-hardening.md"],
+                "name": "demo-app",
+                "total": 4,
+                "keep_files": ["user-preferences.md", "runtime-cache-pitfall.md"],
                 "items": [
                     {
                         "file": "html-doc-svg-no-duplicate-charts.md",
                         "created_at": "2026-11-21",
                         "author": "factory",
                         "action": "升格到规则",
-                        "reason": "已成为所有 HTML 报告的稳定规范，写入全局 HTML 审阅专题后可删重复记忆。",
-                        "target": "~/.agents/rules/topics/12-html-review-pages.md「四、图表与主题铁线」",
-                        "proposed_text": "表格已列出的数字不再另画条形图/KPI卡；结构 SVG 不画底色，仅用 currentColor 或主题 CSS 变量。",
+                        "reason": "已成为所有 HTML 报告的稳定规范，写入全局规则后可删重复记忆。",
+                        "target": "~/.agents/rules/topics/12-html-review-pages.md",
+                        "proposed_text": "表格已列出的数字不再另画条形图/KPI卡；结构图保持浅色清爽。",
+                        "content": "示例记忆正文：表格已有数字时不再重复绘制统计图。",
                     },
                     {
                         "file": "old-branch-temp-note.md",
@@ -192,6 +212,7 @@ def demo_payload() -> dict[str, Any]:
                         "author": "codex",
                         "action": "删除",
                         "reason": "对应分支已合入 main，看 git log 即可查清现状。",
+                        "content": "示例旧记忆正文：某临时分支的中间进度记录。",
                     },
                 ],
             }
@@ -222,24 +243,7 @@ HTML_TEMPLATE = """<!doctype html>
   --danger-bg: #ffebe9;
   --tag-bg: #eef1f4;
 }}
-@media (prefers-color-scheme: dark) {{
-  :root {{
-    --bg: #0d1117;
-    --card: #161b22;
-    --ink: #e6edf3;
-    --muted: #8b949e;
-    --line: #30363d;
-    --accent: #58a6ff;
-    --accent-bg: #13233a;
-    --ok: #3fb950;
-    --ok-bg: #132d1c;
-    --warn: #d29922;
-    --warn-bg: #32240c;
-    --danger: #f85149;
-    --danger-bg: #3b1719;
-    --tag-bg: #21262d;
-  }}
-}}
+html {{ color-scheme: light; }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }}
 main {{ max-width: 1080px; margin: 0 auto; padding: 24px 16px 130px; }}

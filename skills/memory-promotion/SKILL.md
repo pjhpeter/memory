@@ -1,42 +1,40 @@
 ---
 name: memory-promotion
-description: 给共用记忆库 ~/.agents/memory/ 下每个项目出一份「升格清单」请用户拍板：逐条建议保留、改写、删除、升格到规则或升格到 skill，用户答复后只执行同意的条目。每周定时任务、用户说「出升格清单」「记忆升格」时使用。不做日常整理（那是 memory-dream）。
+description: 给共用记忆库 ~/.agents/memory/ 下 _global 与每个项目出一份「升格清单」请用户拍板：逐条建议保留、改写、删除、迁入 _global 或升格到规则/AGENTS.md/skill，用户答复后只执行同意的条目。每周一定时任务、用户说「出升格清单」「记忆升格」时使用。
 ---
 
-给每个项目的共用记忆出一份「升格清单」，请用户拍板。分两段：先只读出清单，用户答复后才动手。
+给 `_global/` 与每个项目的共用记忆出一份「升格清单」，请用户拍板。分两段：先只读出清单，用户答复后才动手。
 
 **只读段的边界**：用户答复前不改记忆、规则、skill 中的任何文件，不建副本，不写锁文件。
 
-## 一、准备
+## 一、准备（严禁只扫文件名走过场）
 
-1. 读 `~/.agents/rules/topics/11-memory.md`（重点「记什么、不记什么」「整理」两节）和 `~/.agents/skills/memory-dream/SKILL.md` 第 5 步的判定口径。
-2. 运行 `git -C ~/.agents/memory pull --rebase`。某个项目目录下有 `.dream.lock` 时跳过该项目，在结果里说明。
-3. 项目 = `~/.agents/memory/` 下含 `MEMORY.md` 的目录。逐个项目读 `MEMORY.md` 和每一个条目文件。条目的首次记录日期用 `git -C ~/.agents/memory log --diff-filter=A --format=%ad --date=short -- <文件>` 取；作者取 frontmatter 的 `created_by`，没有就写「未知」。
+1. 读 `~/.agents/rules/topics/11-memory.md` 与 `~/.agents/skills/memory-dream/SKILL.md` 的判定口径。
+2. 运行 `git -C ~/.agents/memory pull --rebase` 和 `python3 ~/.agents/memory/memory-lint.py`（把 lint 报出的膨胀、断链、失效锚点直接纳入审查重点）。某个项目目录下有 `.dream.lock` 时跳过并在结果里说明。
+3. 遍历 `~/.agents/memory/` 下所有含 `MEMORY.md` 的目录（含 `_global/`），**逐条完整阅读正文**（不得只扫文件名或首行就批量判保留），并对照全局规则 `~/.agents/rules/`、各业务仓 `AGENTS.md` / `.agents/skills/` / `~/.hwf/PROTOCOL.md` 与业务仓近期 `main` 重构提交核查。
+4. 首次记录日期用 `git -C ~/.agents/memory log --diff-filter=A --format=%ad --date=short -- <文件>` 取；作者取 frontmatter 的 `created_by`，没有写「未知」。
 
 ## 二、逐条给一个建议
 
-- **保留**：仍然成立，且看代码、git、issue 得不到。
-- **改写**：有过期或写错的内容，或夹着进度流水账；写明要改成什么。提到具体文件、命令、分支、issue 状态的，用一次低成本查询（`ls`、`rg`、`git log -1`、`glab issue view`）核对，查不了的标「未核对」。
-- **删除**：看代码、git、issue 就能知道的现状和进度；已被推翻；全局规则、仓库 `AGENTS.md` 或某个 skill 已经写明同一件事（指出是哪个文件哪一节）。
-- **升格到规则**：已经稳定、所有任务都要遵守。写明目标文件和小节（全局放 `~/.agents/rules/`，只和某个仓库有关放该仓库 `AGENTS.md`），并给出拟写入的原文。
-- **升格到 skill**：已经是某类任务每次都要走的固定流程。写明目标 skill 和拟写入的原文。
+- **保留**：仍然成立、不重复、单条精简（≤3KB），且看代码、规则、git、issue 得不到。
+- **改写**：有过期、写错、过长复述文档或归属需迁入 `_global/` / 其他项目的内容；写明具体怎么改。提到具体文件、命令、分支、issue 状态的必须低成本查证，查不了标「未核对」。
+- **删除**：看代码/git/issue 可知现状；已被后续重构推翻；全局规则、仓库 `AGENTS.md`、`PROTOCOL.md` 或某个 skill 已覆盖（注明精确出处）。
+- **升格到规则**：已经稳定、所有任务或某仓所有任务都要遵守。写明目标文件和小节（全局放 `~/.agents/rules/`，单仓放该仓 `AGENTS.md`），并给出拟写入原文。
+- **升格到 skill**：已经是某类任务每次都要走的固定流程。写明目标 skill 和拟写入原文。
 
 ## 三、输出清单（中文、大白话、简短）
 
-- 每个项目一小节，开头一行写条目总数和各类建议的数量。
-- 「保留」的只列文件名，不展开。
-- 其余每类一张表：条目文件、首次记录日期、作者、建议、一句理由；升格的再加目标位置和拟写入原文。
-- **同时生成交互式 HTML 决策页**：把全部待处理条目整理为 JSON（结构含 `projects[].{name, total, keep_files, items:[{file, created_at, author, action, reason, target, proposed_text}]}`），通过标准输入管道或临时文件调用本 skill 附带脚本：
+- 每个项目一小节，开头一行写条目总数和各类建议数量；「保留」的只列文件名不展开。
+- 其余每类一张表：条目文件、首次记录日期、作者、建议、一句理由；升格的附目标位置和拟写入原文。
+- **同时生成纯浅色交互式 HTML 决策页**（脚本会自动读取并附带可展开的原记忆全文，方便用户放心拍板）：
   `python3 ~/.agents/skills/memory-promotion/scripts/render_decision_html.py --input - --out ~/.agents/memory/.promotion-decision.html`
-  在会话末尾附上完整路径与可复制命令 `open ~/.agents/memory/.promotion-decision.html`，说明「可在网页里点选改动作/写备注，点底部「复制决策指令给 Agent」直接粘回会话」。
-- 结尾问用户：哪些照办、哪些不动、哪些要调整，可以回复「全部照办」、按条目文件名指定，或直接粘贴交互页复制出的决策指令。
-
-没有任何需要处理的条目时，只回复一句「本周记忆无需处理」，不生成 HTML 页。
+  在会话末尾附上完整绝对路径与 `open ~/.agents/memory/.promotion-decision.html` 命令（若需手机/飞书查看，可顺手用 `upload-html.py` 生成直开链接）。
+- 结尾请用户答复「全部照办」、按条目指定或粘贴交互页复制的决策指令。若确实 0 项待处理，只回复「本周记忆无需处理」，不生成 HTML。
 
 ## 四、用户答复后执行（只动用户同意的条目）
 
-1. **升格到规则**：按 `~/.agents/rules/topics/10-rule-editing.md` 写入，运行 `sh ~/.agents/rules/check.sh` 看到「全部通过」。写进仓库 `AGENTS.md` 的，按该仓库的 Git 规则提交，不直接推 main，除非用户明确要求。
-2. **升格到 skill**：直接编辑对应 `SKILL.md`。源文件在 Git 仓库里的（如记忆库 `skills/`、`~/.hwf/skills/`），改源文件并按该仓库规则提交。
-3. 写入成功后，再删掉对应记忆条目和 `MEMORY.md` 里那一行。
-4. **改写、删除**：按 `11-memory.md` 的「格式」「Git 同步」处理：`updated_by` 写自己的 Agent 名，删除用 `git rm`，只 add 自己改的文件，提交信息 `memory(<项目>): 升格清单处理`，然后 `pull --rebase` 并 `push`。`memory-context.py` 认这条提交信息来判断上次整理时间，不要改写法。
-5. 最后汇报实际改了哪些文件和提交 SHA。
+1. **升格到规则**：按 `~/.agents/rules/topics/10-rule-editing.md` 写入，运行 `sh ~/.agents/rules/check.sh` 看到「全部通过」。写进业务仓 `AGENTS.md` 的按该仓 Git 规则提分支或等待合并确认，未合并前不提前删对应记忆以防空窗。
+2. **升格到 skill**：编辑源文件（如 `~/.hwf/skills/` 或记忆库 `skills/`）并按该仓库规则验证提交。
+3. 写入生效后，再删掉对应记忆条目和 `MEMORY.md` 索引行。
+4. **改写、迁移、删除**：`updated_by` 写规范 Agent 名（禁 `agy`），删除用 `git rm`，运行 `python3 ~/.agents/memory/memory-lint.py` 确认 0 错误，提交信息用 `memory(<项目>): 升格清单处理`（或 `memory(all): 升格清单处理`），然后 `git pull --rebase && git push`。
+5. 最后汇报实际改了哪些文件、lint 结果和提交 SHA。

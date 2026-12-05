@@ -1,3 +1,5 @@
 .dream.lock
 .DS_Store
 .promotion-decision.html
+__pycache__/
+*.pyc
