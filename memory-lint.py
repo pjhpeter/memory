@@ -27,6 +27,7 @@ VALID_TYPES = frozenset({"user", "feedback", "project", "reference"})
 BANNED_AUTHORS = {"agy": "antigravity"}
 MAX_INDEX_LINES = 200
 WARN_PROJECT_ENTRIES = 60
+WARN_GLOBAL_ENTRIES = 15
 WARN_INDEX_LINE_CHARS = 160
 WARN_ENTRY_BYTES = 3072
 ERR_ENTRY_BYTES = 6144
@@ -128,7 +129,9 @@ def lint_memory(projects_filter: list[str] | None = None) -> dict[str, object]:
             dups = sorted({x for x in idx_files if idx_files.count(x) > 1})
             errors.append(f"{proj}/MEMORY.md 存在重复索引：{', '.join(dups)}")
 
-        if proj != GLOBAL_PROJECT and len(disk_files) > WARN_PROJECT_ENTRIES:
+        if proj == GLOBAL_PROJECT and len(disk_files) > WARN_GLOBAL_ENTRIES:
+            warnings.append(f"{proj} 条目总数 {len(disk_files)} 超出上限（规则要求严控 ≤{WARN_GLOBAL_ENTRIES} 条，请合并或迁回项目）")
+        elif proj != GLOBAL_PROJECT and len(disk_files) > WARN_PROJECT_ENTRIES:
             warnings.append(f"{proj} 条目总数 {len(disk_files)} 偏多（建议 ≤{WARN_PROJECT_ENTRIES}，考虑整理/升格）")
 
         local_repo = _discover_local_repo(proj)

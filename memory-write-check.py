@@ -32,73 +32,28 @@ COMPACTION_PREFIXES = (
     "对话历史已被压缩",
     "This session is being continued from a previous conversation",
 )
-HERDR_TEAM_NAME_RE = re.compile(r"^(?:i\d+|new|delivery)-")
-HERDR_TEAM_PROMPT_PREFIXES = (
-    "[GitLab 收件箱]",
-    "你是这项需求的 Herdr 调度者",
-)
 DREAM_SUBJECTS = ("dream 整理", "升格清单处理")
 
-_RESOLVER_CACHE = None
+_CONTEXT_MODULE = None
 
 
-def is_herdr_team_pane(user, cwd):
-    """Herdr 团队成员与调度者窗格由协议和调度者驱动，不做交互式回合末尾记忆检查，避免把成员主汇报顶成「无需记忆」。"""
-    stripped = (user or "").lstrip()
-    if stripped.startswith(HERDR_TEAM_PROMPT_PREFIXES):
-        return True
-    # 先查 worktree 路径（不依赖 HERDR_ENV 环境变量是否透传）
-    wt_root = os.path.realpath(os.environ.get("HWF_WORKTREE_ROOT") or os.path.expanduser("~/.herdr/worktrees"))
-    if cwd:
-        real_cwd = os.path.realpath(cwd)
-        if real_cwd == wt_root or real_cwd.startswith(wt_root + os.sep):
-            return True
-    if os.environ.get("HERDR_ENV") != "1":
-        return False
-    pane_id = os.environ.get("HERDR_PANE_ID") or ""
-    hwf_home = os.environ.get("HWF_HOME") or os.path.expanduser("~/.hwf")
-    state_dir = os.environ.get("HWF_STATE_DIR") or os.path.join(hwf_home, "state")
-    if pane_id:
-        members_path = os.path.join(state_dir, "members.json")
-        try:
-            with open(members_path, encoding="utf-8") as handle:
-                members = json.load(handle)
-            if isinstance(members, dict) and pane_id in members:
-                return True
-        except (OSError, ValueError):
-            pass
-        # 仅在确实存在活跃调度者状态文件或 pane 在调度者名册内时再查 herdr，避免普通终端 tab 每次起子进程。
-        sched_hint = os.path.join(state_dir, "schedulers.json")
-        if os.path.isfile(sched_hint):
-            try:
-                if pane_id in open(sched_hint, encoding="utf-8").read():
-                    return True
-            except OSError:
-                pass
-        herdr_bin = os.environ.get("HERDR_DISCOVERY_BIN") or os.environ.get("HERDR_BIN_PATH") or "herdr"
-        try:
-            proc = subprocess.run(
-                [herdr_bin, "agent", "list"], capture_output=True, text=True, timeout=2, check=False
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                agents = json.loads(proc.stdout).get("result", {}).get("agents", [])
-                for agent in agents:
-                    if agent.get("pane_id") == pane_id:
-                        name = str(agent.get("name") or "")
-                        return bool(HERDR_TEAM_NAME_RE.match(name))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-    return False
-
-
-def load_resolver():
-    global _RESOLVER_CACHE
-    if _RESOLVER_CACHE is None:
+def load_context_module():
+    global _CONTEXT_MODULE
+    if _CONTEXT_MODULE is None:
         spec = importlib.util.spec_from_file_location("memory_context", os.path.join(MEMORY_ROOT, "memory-context.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        _RESOLVER_CACHE = module.resolve_project
-    return _RESOLVER_CACHE
+        _CONTEXT_MODULE = module
+    return _CONTEXT_MODULE
+
+
+def load_resolver():
+    return load_context_module().resolve_project
+
+
+def is_herdr_team_pane(user, cwd):
+    """复用 memory-context.py 的 Herdr 团队窗格判定，避免双处维护飘移。"""
+    return load_context_module().is_herdr_team_pane(cwd, user=user)
 
 
 def parse_time(value):
@@ -243,16 +198,10 @@ def read_antigravity(path):
 
 def memory_changed_since(timestamp, project):
     """仅检查当前项目目录与 _global/ 的实际记忆变动，排除空提交与其他项目/框架文件噪音。"""
-    scope_paths = [p for p in (project, GLOBAL_PROJECT) if p and os.path.isdir(os.path.join(MEMORY_ROOT, p))]
+    candidates = [GLOBAL_PROJECT] if project == GLOBAL_PROJECT else [project, GLOBAL_PROJECT]
+    scope_paths = [p for p in candidates if p and os.path.isdir(os.path.join(MEMORY_ROOT, p))]
     if not scope_paths:
-        # 尚未建库的新项目：检查是否有新建的目标目录记忆文件
-        status = subprocess.run(
-            ["git", "-C", MEMORY_ROOT, "status", "--porcelain", "--", project],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).stdout
-        return any(line.strip().endswith(".md") for line in status.splitlines())
+        return False
 
     status = subprocess.run(
         ["git", "-C", MEMORY_ROOT, "status", "--porcelain", "--", *scope_paths],
@@ -296,11 +245,15 @@ def memory_changed_since(timestamp, project):
 def check(user, at, assistant, cwd, *, project=None):
     if not user or at is None or len(user) > MAX_MESSAGE_CHARS:
         return ""
-    if is_herdr_team_pane(user, cwd):
+    ctx_mod = load_context_module()
+    if ctx_mod.is_herdr_team_pane(cwd, user=user):
         return ""
-    resolved = project or load_resolver()(cwd)
+    resolved = project or ctx_mod.resolve_project(cwd)
     if not resolved:
-        return ""
+        # 多仓父目录（如 ~/code）未命中单个仓库时，只要不在排除目录内且启用了 _global/，仍检查跨项目记忆变动。
+        if not cwd or ctx_mod._is_excluded_path(cwd) or not os.path.isdir(os.path.join(MEMORY_ROOT, GLOBAL_PROJECT)):
+            return ""
+        resolved = GLOBAL_PROJECT
     match = SIGNALS.search(user)
     if not match or SKIP_MARK in (assistant or ""):
         return ""
@@ -308,6 +261,13 @@ def check(user, at, assistant, cwd, *, project=None):
         return ""
     start = max(0, match.start() - 30)
     snippet = user[start : match.end() + 30].replace("\n", " ")
+    if resolved == GLOBAL_PROJECT:
+        return (
+            f"[记忆检查] 本轮用户的话里有像是纠正、偏好或决策的内容：「…{snippet}…」，但跨项目全局层 {GLOBAL_PROJECT} 记忆库没有新改动。\n"
+            f"如果是跨项目通用偏好或工具排障经验，按 ~/.agents/rules/topics/11-memory.md 写进 ~/.agents/memory/{GLOBAL_PROJECT}/"
+            f"（单条精简 ≤2KB，先查已有条目并控制在 ≤15 条），在 MEMORY.md 补索引后提交推送；若属于某个具体项目请写进对应项目目录。\n"
+            f"如果该内容已经或即将写入全局规则、仓库 AGENTS.md、PROTOCOL.md、skill 或只是本次一次性指令，不要重复记进记忆库，回复里写一句「{SKIP_MARK}」即可结束。"
+        )
     index_exists = os.path.isfile(os.path.join(MEMORY_ROOT, resolved, "MEMORY.md"))
     bootstrap_hint = (
         "（先查有没有已有条目可以改；跨项目通用经验写进 ~/.agents/memory/_global/）"

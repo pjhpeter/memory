@@ -28,4 +28,7 @@ for skill in "$SRC"/skills/*/; do
   if [ -d "$HOME/.qwen" ]; then
     link "$SRC/skills/$name" "$HOME/.qwen/skills/$name"
   fi
+  if [ -d "$HOME/.factory" ]; then
+    link "$SRC/skills/$name" "$HOME/.factory/skills/$name"
+  fi
 done

@@ -20,11 +20,18 @@ import time
 MEMORY_ROOT = os.path.dirname(os.path.abspath(__file__))
 GLOBAL_PROJECT = "_global"
 MAX_INDEX_LINES = 200
-# 整理与膨胀告警阈值：超过天数、新增条目数、单项目总条数或单文件字节数上限。
+# 整理与膨胀告警阈值：超过天数、新增条目数、单项目/_global 总条数或单文件字节数上限。
 DREAM_MAX_DAYS = 14
 DREAM_MAX_NEW_ENTRIES = 15
 BLOAT_MAX_ENTRIES = 60
+GLOBAL_MAX_ENTRIES = 15
 BLOAT_MAX_ENTRY_BYTES = 4096
+HERDR_TEAM_NAME_RE = re.compile(r"^(?:i\d+|new|delivery)-")
+HERDR_TEAM_PROMPT_PREFIXES = (
+    "[GitLab 收件箱]",
+    "你是这项需求的 Herdr 调度者",
+    "（入口已用登记名 delivery-scheduler-",
+)
 # 本地目录名和记忆项目名不同的仓库（仅在无 origin remote 时的兜底映射）：目录段 → 项目名
 PATH_ALIASES = {".hwf": "team-up"}
 # 与记忆库内部结构冲突的保留目录名，自动识别时绝不占用
@@ -47,6 +54,59 @@ REMOTE_REPO_RE = re.compile(r"[:/]([^/:]+?)(?:\.git)?/?$")
 def _is_excluded_path(path):
     real = os.path.realpath(path)
     return any(real == root or real.startswith(root + os.sep) for root in EXCLUDED_ROOTS)
+
+
+def is_herdr_team_pane(cwd, user=None):
+    """判断当前是否运行在 Herdr 团队成员或自动化调度者窗格（与 memory-write-check.py 共用）。
+
+    自动化成员与调度者的汇报面向协议与调度者，不应被交互式整理提醒或回合末尾记忆检查污染。
+    """
+    if user:
+        stripped = user.lstrip()
+        if stripped.startswith(HERDR_TEAM_PROMPT_PREFIXES):
+            return True
+    # 先查 worktree 路径（不依赖 HERDR_ENV 是否透传）
+    wt_root = os.path.realpath(os.environ.get("HWF_WORKTREE_ROOT") or os.path.expanduser("~/.herdr/worktrees"))
+    if cwd:
+        real_cwd = os.path.realpath(cwd)
+        if real_cwd == wt_root or real_cwd.startswith(wt_root + os.sep):
+            return True
+    if os.environ.get("HERDR_ENV") != "1":
+        return False
+    pane_id = os.environ.get("HERDR_PANE_ID") or ""
+    if not pane_id:
+        return False
+    hwf_home = os.environ.get("HWF_HOME") or os.path.expanduser("~/.hwf")
+    state_dir = os.environ.get("HWF_STATE_DIR") or os.path.join(hwf_home, "state")
+    members_path = os.path.join(state_dir, "members.json")
+    try:
+        with open(members_path, encoding="utf-8") as handle:
+            members = json.load(handle)
+        if isinstance(members, dict) and pane_id in members:
+            return True
+    except (OSError, ValueError):
+        pass
+    sched_hint = os.path.join(state_dir, "schedulers.json")
+    if os.path.isfile(sched_hint):
+        try:
+            if pane_id in open(sched_hint, encoding="utf-8").read():
+                return True
+        except OSError:
+            pass
+    herdr_bin = os.environ.get("HERDR_DISCOVERY_BIN") or os.environ.get("HERDR_BIN_PATH") or "herdr"
+    try:
+        proc = subprocess.run(
+            [herdr_bin, "agent", "list"], capture_output=True, text=True, timeout=2, check=False
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            agents = json.loads(proc.stdout).get("result", {}).get("agents", [])
+            for agent in agents:
+                if agent.get("pane_id") == pane_id:
+                    name = str(agent.get("name") or "")
+                    return bool(HERDR_TEAM_NAME_RE.match(name))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return False
 
 
 def _git_main_repo_root(cwd):
@@ -185,7 +245,7 @@ def _git_stdout(*args):
 
 
 def _bloat_warnings(project):
-    """零 git 成本的本地文件健康检查：检测单项目条数过多或单文件过度膨胀。"""
+    """零 git 成本的本地文件健康检查：检测条数超限或单文件过度膨胀。"""
     pdir = os.path.join(MEMORY_ROOT, project)
     if not os.path.isdir(pdir):
         return []
@@ -193,81 +253,91 @@ def _bloat_warnings(project):
         fn for fn in os.listdir(pdir) if fn.endswith(".md") and fn != "MEMORY.md"
     ]
     notes = []
-    if len(entries) > BLOAT_MAX_ENTRIES:
-        notes.append(f"条目数已达 {len(entries)} 条（建议 ≤{BLOAT_MAX_ENTRIES}）")
+    prefix = f"{project} " if project == GLOBAL_PROJECT else ""
+    max_entries = GLOBAL_MAX_ENTRIES if project == GLOBAL_PROJECT else BLOAT_MAX_ENTRIES
+    if len(entries) > max_entries:
+        notes.append(f"{prefix}条目数已达 {len(entries)} 条（建议 ≤{max_entries}）")
     oversized = [
         fn for fn in entries if os.path.getsize(os.path.join(pdir, fn)) > BLOAT_MAX_ENTRY_BYTES
     ]
     if oversized:
-        notes.append(f"{len(oversized)} 条正文超 {BLOAT_MAX_ENTRY_BYTES // 1024}KB（如 {sorted(oversized)[0]}）")
+        notes.append(f"{prefix}{len(oversized)} 条正文超 {BLOAT_MAX_ENTRY_BYTES // 1024}KB（如 {sorted(oversized)[0]}）")
     return notes
 
 
 DREAM_SUBJECTS = ("dream 整理", "升格清单处理", "按体检报告执行纯记忆清理")
 
 
-def dream_reminder(project):
-    """检查项目记忆是否到期整理或出现膨胀。
+def dream_reminder(project, cwd=None):
+    """检查项目记忆（及跨项目 _global）是否到期整理或出现膨胀。
 
-    仅认有实际文件改动的整理提交（忽略历史 --allow-empty 空提交），并将 git 子进程压至最多 2 次。
+    仅认有实际文件改动的整理提交（忽略历史 --allow-empty 空提交），新增计数仅计真正新增/迁入的存活条目；
+    Herdr 自动化团队成员与调度者窗格不注入面向人工对话的整理提醒。
     """
-    alerts = _bloat_warnings(project)
-    try:
-        # 一次 git log --name-only 同时找最近一次真正改过该项目目录的整理提交与之后新增条目。
-        raw = _git_stdout(
-            "log",
-            "--format=@@%ct %s",
-            "--diff-filter=ACDMR",
-            "--name-only",
-            "--",
-            project,
-        )
-        last_dream_ts = None
-        first_ts = None
-        added_since_dream = set()
-        cur_ts = None
-        cur_is_dream = False
-        cur_has_files = False
-        blocks = []
-        cur_files = []
+    alerts = _bloat_warnings(project) if project else []
+    if project != GLOBAL_PROJECT:
+        alerts.extend(_bloat_warnings(GLOBAL_PROJECT))
+    if project and project != GLOBAL_PROJECT:
+        try:
+            # 一次 git log --name-status 同时识别实质整理提交与之后真正新增/迁入的条目（不把修改老条目算成新增）。
+            raw = _git_stdout(
+                "log",
+                "--format=@@%ct %s",
+                "--name-status",
+                "--",
+                project,
+            )
+            last_dream_ts = None
+            first_ts = None
+            added_since_dream = set()
+            cur_ts = None
+            cur_is_dream = False
+            blocks = []
+            cur_changes = []
 
-        for line in raw.splitlines():
-            if line.startswith("@@"):
-                if cur_ts is not None:
-                    blocks.append((cur_ts, cur_is_dream, cur_files))
-                parts = line[2:].split(" ", 1)
-                cur_ts = int(parts[0])
-                subj = parts[1] if len(parts) > 1 else ""
-                cur_is_dream = any(mark in subj for mark in DREAM_SUBJECTS)
-                cur_files = []
-            elif line.strip():
-                cur_files.append(line.strip())
-        if cur_ts is not None:
-            blocks.append((cur_ts, cur_is_dream, cur_files))
+            for line in raw.splitlines():
+                if line.startswith("@@"):
+                    if cur_ts is not None:
+                        blocks.append((cur_ts, cur_is_dream, cur_changes))
+                    parts = line[2:].split(" ", 1)
+                    cur_ts = int(parts[0])
+                    subj = parts[1] if len(parts) > 1 else ""
+                    cur_is_dream = any(mark in subj for mark in DREAM_SUBJECTS)
+                    cur_changes = []
+                elif line.strip():
+                    fields = line.strip().split("\t")
+                    if len(fields) >= 2:
+                        status = fields[0]
+                        target_path = fields[-1]
+                        cur_changes.append((status, target_path))
+            if cur_ts is not None:
+                blocks.append((cur_ts, cur_is_dream, cur_changes))
 
-        if blocks:
-            first_ts = blocks[-1][0]
-            for ts, is_dream, files in blocks:
-                if is_dream and files:
-                    last_dream_ts = ts
-                    break
-                for f in files:
-                    if f.endswith(".md") and not f.endswith("/MEMORY.md"):
-                        added_since_dream.add(f)
+            if blocks:
+                first_ts = blocks[-1][0]
+                for ts, is_dream, changes in blocks:
+                    if is_dream and changes:
+                        last_dream_ts = ts
+                        break
+                    for status, f in changes:
+                        if status[0] in ("A", "R", "C") and f.endswith(".md") and not f.endswith("/MEMORY.md"):
+                            added_since_dream.add(f)
 
-        # 只数当前磁盘仍存活的条目
-        pdir = os.path.join(MEMORY_ROOT, project)
-        alive = {f"{project}/{fn}" for fn in os.listdir(pdir) if fn.endswith(".md") and fn != "MEMORY.md"}
-        new_entries = len(added_since_dream & alive)
-        ref_ts = last_dream_ts or first_ts
-        days = int((time.time() - ref_ts) // 86400) if ref_ts else 0
-        if days > DREAM_MAX_DAYS or new_entries >= DREAM_MAX_NEW_ENTRIES:
-            since = f"距上次实质整理 {days} 天" if last_dream_ts else f"从未实质整理，建库已 {days} 天"
-            alerts.insert(0, f"{since}，期间新增 {new_entries} 条")
-    except Exception:
-        pass
+            # 只数当前磁盘仍存活的条目
+            pdir = os.path.join(MEMORY_ROOT, project)
+            alive = {f"{project}/{fn}" for fn in os.listdir(pdir) if fn.endswith(".md") and fn != "MEMORY.md"}
+            new_entries = len(added_since_dream & alive)
+            ref_ts = last_dream_ts or first_ts
+            days = int((time.time() - ref_ts) // 86400) if ref_ts else 0
+            if days > DREAM_MAX_DAYS or new_entries >= DREAM_MAX_NEW_ENTRIES:
+                since = f"距上次实质整理 {days} 天" if last_dream_ts else f"从未实质整理，建库已 {days} 天"
+                alerts.insert(0, f"{since}，期间新增 {new_entries} 条")
+        except Exception:
+            pass
 
     if not alerts:
+        return ""
+    if is_herdr_team_pane(cwd):
         return ""
     return (
         f"记忆库该整理了（{'；'.join(alerts)}）：本次任务收尾时告诉用户一句"
@@ -299,6 +369,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "# 共用记忆库 · 跨项目全局层（启动时自动注入）",
                 f"当前目录未命中单个仓库；跨项目记忆目录：{shown_global}/",
                 "以下记录了跨项目通用偏好与工具排障经验，按需打开对应文件阅读：",
+                *filter(None, [dream_reminder(GLOBAL_PROJECT, cwd=cwd)]),
                 "",
                 *global_lines,
             ]
@@ -325,7 +396,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
         )
     elif claude_has_native:
         # Claude Code 原生已通过软链加载项目 MEMORY.md，这里只补跨项目 _global/ 与整理提醒，避免重复注入。
-        reminder = dream_reminder(project)
+        reminder = dream_reminder(project, cwd=cwd)
         if not global_lines and not reminder:
             return ""
         sections.append("# 共用记忆库补充（跨项目全局层与健康提醒）")
@@ -346,7 +417,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "用户纠正了你的做法、说了偏好或习惯、拍板了方案或决策、你踩坑后查清了根因、发现了代码里看不出来但以后还会用到的事实。"
                 "不用记：只对本次任务有效的一次性指令；看代码、git、issue 就能知道的现状和进度；已写入规则、AGENTS.md、PROTOCOL 或 skill 的事。"
                 "回合结束时有检查，漏记会被拦下一次。",
-                *filter(None, [dream_reminder(project)]),
+                *filter(None, [dream_reminder(project, cwd=cwd)]),
                 "",
                 f"## 项目记忆（{shown_dir}/）",
                 *lines,
