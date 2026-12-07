@@ -8,6 +8,7 @@
   memory-write-check.py claude-stop                                从 stdin 读 Claude Code Stop hook JSON
   memory-write-check.py antigravity-stop                           从 stdin 读 Antigravity Stop hook JSON
 同一条用户消息只拦一次：omp 由扩展记录，Codex / Factory / Claude 靠 stop_hook_active，Antigravity 靠 continuationActive。任何异常都放行。
+调用方设了 AGENTS_MEMORY_QUIET=1（自动化会话的静默约定，见 memory-context.py）时不检查。
 """
 import importlib.util
 import json
@@ -19,7 +20,7 @@ from datetime import datetime
 
 MEMORY_ROOT = os.path.dirname(os.path.abspath(__file__))
 GLOBAL_PROJECT = "_global"
-# 调度者派活的长指令里也常有「必须」「统一」，人工纠正一般较短，超过这个长度不检查。
+# 派活类的长指令里也常有「必须」「统一」，人工纠正一般较短，超过这个长度不检查。
 MAX_MESSAGE_CHARS = 500
 SIGNALS = re.compile(
     r"记住|记下|以后|下次|每次|一律|统一|永远|总是|不要再|别再|再也别|不对|错了|搞错|说过|"
@@ -49,11 +50,6 @@ def load_context_module():
 
 def load_resolver():
     return load_context_module().resolve_project
-
-
-def is_herdr_team_pane(user, cwd):
-    """复用 memory-context.py 的 Herdr 团队窗格判定，避免双处维护飘移。"""
-    return load_context_module().is_herdr_team_pane(cwd, user=user)
 
 
 def parse_time(value):
@@ -246,7 +242,7 @@ def check(user, at, assistant, cwd, *, project=None):
     if not user or at is None or len(user) > MAX_MESSAGE_CHARS:
         return ""
     ctx_mod = load_context_module()
-    if ctx_mod.is_herdr_team_pane(cwd, user=user):
+    if ctx_mod.is_quiet():
         return ""
     resolved = project or ctx_mod.resolve_project(cwd)
     if not resolved:

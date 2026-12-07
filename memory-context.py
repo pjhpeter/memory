@@ -26,12 +26,9 @@ DREAM_MAX_NEW_ENTRIES = 15
 BLOAT_MAX_ENTRIES = 60
 GLOBAL_MAX_ENTRIES = 15
 BLOAT_MAX_ENTRY_BYTES = 4096
-HERDR_TEAM_NAME_RE = re.compile(r"^(?:i\d+|new|delivery)-")
-HERDR_TEAM_PROMPT_PREFIXES = (
-    "[GitLab 收件箱]",
-    "你是这项需求的 Herdr 调度者",
-    "（入口已用登记名 delivery-scheduler-",
-)
+# 静默约定：自动化调用方（多 Agent 调度、CI、定时任务）启动 Agent 时把它设为 "1"，
+# 记忆索引照常注入，但不注入整理提醒、不做回合末记忆检查。记忆库只认这一个约定，不识别任何具体调度工具。
+QUIET_ENV = "AGENTS_MEMORY_QUIET"
 # 本地目录名和记忆项目名不同的仓库（仅在无 origin remote 时的兜底映射）：目录段 → 项目名
 PATH_ALIASES = {".hwf": "team-up"}
 # 与记忆库内部结构冲突的保留目录名，自动识别时绝不占用
@@ -56,57 +53,9 @@ def _is_excluded_path(path):
     return any(real == root or real.startswith(root + os.sep) for root in EXCLUDED_ROOTS)
 
 
-def is_herdr_team_pane(cwd, user=None):
-    """判断当前是否运行在 Herdr 团队成员或自动化调度者窗格（与 memory-write-check.py 共用）。
-
-    自动化成员与调度者的汇报面向协议与调度者，不应被交互式整理提醒或回合末尾记忆检查污染。
-    """
-    if user:
-        stripped = user.lstrip()
-        if stripped.startswith(HERDR_TEAM_PROMPT_PREFIXES):
-            return True
-    # 先查 worktree 路径（不依赖 HERDR_ENV 是否透传）
-    wt_root = os.path.realpath(os.environ.get("HWF_WORKTREE_ROOT") or os.path.expanduser("~/.herdr/worktrees"))
-    if cwd:
-        real_cwd = os.path.realpath(cwd)
-        if real_cwd == wt_root or real_cwd.startswith(wt_root + os.sep):
-            return True
-    if os.environ.get("HERDR_ENV") != "1":
-        return False
-    pane_id = os.environ.get("HERDR_PANE_ID") or ""
-    if not pane_id:
-        return False
-    hwf_home = os.environ.get("HWF_HOME") or os.path.expanduser("~/.hwf")
-    state_dir = os.environ.get("HWF_STATE_DIR") or os.path.join(hwf_home, "state")
-    members_path = os.path.join(state_dir, "members.json")
-    try:
-        with open(members_path, encoding="utf-8") as handle:
-            members = json.load(handle)
-        if isinstance(members, dict) and pane_id in members:
-            return True
-    except (OSError, ValueError):
-        pass
-    sched_hint = os.path.join(state_dir, "schedulers.json")
-    if os.path.isfile(sched_hint):
-        try:
-            if pane_id in open(sched_hint, encoding="utf-8").read():
-                return True
-        except OSError:
-            pass
-    herdr_bin = os.environ.get("HERDR_DISCOVERY_BIN") or os.environ.get("HERDR_BIN_PATH") or "herdr"
-    try:
-        proc = subprocess.run(
-            [herdr_bin, "agent", "list"], capture_output=True, text=True, timeout=2, check=False
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            agents = json.loads(proc.stdout).get("result", {}).get("agents", [])
-            for agent in agents:
-                if agent.get("pane_id") == pane_id:
-                    name = str(agent.get("name") or "")
-                    return bool(HERDR_TEAM_NAME_RE.match(name))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return False
+def is_quiet():
+    """调用方是否已按静默约定声明这是自动化会话（与 memory-write-check.py 共用）。"""
+    return os.environ.get(QUIET_ENV) == "1"
 
 
 def _git_main_repo_root(cwd):
@@ -268,12 +217,14 @@ def _bloat_warnings(project):
 DREAM_SUBJECTS = ("dream 整理", "升格清单处理", "按体检报告执行纯记忆清理")
 
 
-def dream_reminder(project, cwd=None):
+def dream_reminder(project):
     """检查项目记忆（及跨项目 _global）是否到期整理或出现膨胀。
 
     仅认有实际文件改动的整理提交（忽略历史 --allow-empty 空提交），新增计数仅计真正新增/迁入的存活条目；
-    Herdr 自动化团队成员与调度者窗格不注入面向人工对话的整理提醒。
+    整理提醒是说给人听的，已声明静默的自动化会话不注入。
     """
+    if is_quiet():
+        return ""
     alerts = _bloat_warnings(project) if project else []
     if project != GLOBAL_PROJECT:
         alerts.extend(_bloat_warnings(GLOBAL_PROJECT))
@@ -337,8 +288,6 @@ def dream_reminder(project, cwd=None):
 
     if not alerts:
         return ""
-    if is_herdr_team_pane(cwd):
-        return ""
     return (
         f"记忆库该整理了（{'；'.join(alerts)}）：本次任务收尾时告诉用户一句"
         "「记忆库该整理了，要整理就说『整理记忆』」，不要自行开始整理。"
@@ -369,7 +318,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "# 共用记忆库 · 跨项目全局层（启动时自动注入）",
                 f"当前目录未命中单个仓库；跨项目记忆目录：{shown_global}/",
                 "以下记录了跨项目通用偏好与工具排障经验，按需打开对应文件阅读：",
-                *filter(None, [dream_reminder(GLOBAL_PROJECT, cwd=cwd)]),
+                *filter(None, [dream_reminder(GLOBAL_PROJECT)]),
                 "",
                 *global_lines,
             ]
@@ -396,7 +345,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
         )
     elif claude_has_native:
         # Claude Code 原生已通过软链加载项目 MEMORY.md，这里只补跨项目 _global/ 与整理提醒，避免重复注入。
-        reminder = dream_reminder(project, cwd=cwd)
+        reminder = dream_reminder(project)
         if not global_lines and not reminder:
             return ""
         sections.append("# 共用记忆库补充（跨项目全局层与健康提醒）")
@@ -417,7 +366,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "用户纠正了你的做法、说了偏好或习惯、拍板了方案或决策、你踩坑后查清了根因、发现了代码里看不出来但以后还会用到的事实。"
                 "不用记：只对本次任务有效的一次性指令；看代码、git、issue 就能知道的现状和进度；已写入规则、AGENTS.md、PROTOCOL 或 skill 的事。"
                 "回合结束时有检查，漏记会被拦下一次。",
-                *filter(None, [dream_reminder(project, cwd=cwd)]),
+                *filter(None, [dream_reminder(project)]),
                 "",
                 f"## 项目记忆（{shown_dir}/）",
                 *lines,
