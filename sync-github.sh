@@ -6,7 +6,7 @@ set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 MIRROR=${MEMORY_GITHUB_MIRROR:-$HOME/.agents/memory-github}
 REMOTE=git@github.com:pjhpeter/memory.git
-FILES="README.md .gitignore memory-context.py memory-write-check.py memory-lint.py install.sh sync-github.sh skills"
+FILES="README.md .gitignore memory-context.py memory-write-check.py memory-lint.py memory-sync.py install.sh sync-github.sh skills"
 
 if [ ! -d "$MIRROR/.git" ]; then
   git init -q -b main "$MIRROR"

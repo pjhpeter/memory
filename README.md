@@ -17,7 +17,8 @@
 | `<项目>/<名字>.md` | 一条笔记：一件事一个文件，正文建议控制在 2KB 内（超过 3KB 告警、6KB 报错） |
 | `memory-context.py` | 启动时运行：优先按 `git-common-dir` + `origin` 规范仓名识别项目，叠加输出 `_global` + 项目索引，附带实质整理超期与膨胀提醒（已声明静默的自动化会话不附带，见「自动化会话静默」） |
 | `memory-write-check.py` | 回合结束时运行：按当前项目与 `_global` 隔离检查（多仓父目录回退检查 `_global`），用户刚说的话像纠正/偏好/决策且无新改动时拦一次（已进规则/文档则回「无需记忆」）；已声明静默的自动化会话不检查 |
-| `memory-lint.py` | 零 Token 静态体检脚本：查索引 1:1 一致性、跨条目 `[[wikilink]]` 断链、frontmatter 与作者名规范、`_global` ≤15 条与体积上限、可选 `anchors` 代码锚点是否存在 |
+| `memory-lint.py` | 零 Token 静态体检脚本：查索引 1:1 一致性、跨条目 `[[wikilink]]` 断链、frontmatter 与 `created_by`/`updated_by` 作者名规范、`_global` ≤15 条与体积上限、可选 `anchors` 代码锚点是否存在 |
+| `memory-sync.py` | 并发安全提交与推送脚本：加文件排他锁，依次跑 `memory-lint.py`、提交、`git pull --rebase --autostash` 与 `git push`（遇并发拒绝自动再 rebase 重试一次） |
 | `skills/memory-dream/` | 深度整理记忆的 skill（跑 `memory-lint.py`、核对业务仓重构、合并瘦身删除、禁止打空提交） |
 | `skills/memory-promotion/` | 出「升格清单」与纯浅色交互决策页（支持展开原记忆全文）的 skill |
 | `install.sh` | 把 `skills/` 下的 skill 链接到 `~/.agents/skills/`、`~/.claude/skills/`、`~/.codex/skills/`（兼供 Pi）、`~/.qwen/skills/` 与 `~/.factory/skills/` |
@@ -37,7 +38,7 @@ name: run-commands-yourself
 description: 一句话说清这条笔记的核心结论或适用场景
 metadata:
   type: feedback            # user / feedback / project / reference
-  created_by: factory       # 规范 Agent 名（antigravity / codex / factory / omp / claude），建好不改
+  created_by: factory       # 规范 Agent 名（antigravity / codex / factory / omp / claude / pi），建好不改
   updated_by: antigravity   # 每次修改换成自己
   anchors:                  # 可选：绑定的仓库相对路径，代码删除时 memory-lint.py 自动标红
     - src/example/core.ts
@@ -49,7 +50,7 @@ metadata:
 **How to apply:** 以后遇到什么情况、该怎么做。
 ```
 
-写完在同目录 `MEMORY.md` 加一行：`- [标题](文件.md) — 一句话说明`，然后跑一次 `python3 ~/.agents/memory/memory-lint.py` 确认 0 错误再提交推送。
+写完在同目录 `MEMORY.md` 加一行：`- [标题](文件.md) — 一句话说明`，然后运行 `python3 ~/.agents/memory/memory-sync.py -m "<提交说明>"`（内部自动加并发锁、跑 `memory-lint.py` 确认 0 错误、提交并 `pull --rebase` 后推送；手工用 `git` 时也请先 `git -C ~/.agents/memory pull --rebase` 再推送）。
 
 **记什么**：用户偏好与纠正、反复试错查清的根因、防返祖的方案取舍原因、代码/文档里看不出来的外部环境真值。
 **不记什么**：看代码、`git log`、issue 就能知道的现状和进度；已经写入全局规则、仓库 `AGENTS.md`、`PROTOCOL.md` 或 skill 的规范（升格落地后应立刻删掉对应记忆，避免多源漂移）。
@@ -62,7 +63,8 @@ metadata:
 | Factory Droid | `~/.factory/settings.json` SessionStart：`memory-context.py factory-session-start` | Stop：`memory-write-check.py factory-stop` |
 | Codex | `~/.codex/hooks.json` SessionStart：`memory-context.py codex-session-start`（需在 Codex `/hooks` 信任） | Stop：`memory-write-check.py codex-stop` |
 | Claude Code | `~/.claude/settings.json` SessionStart：`memory-context.py claude-session-start`（已建原生软链的主仓仅补 `_global` 去重；所有 worktree 与未链接目录自动注入全量索引） | Stop：`memory-write-check.py claude-stop` |
-| omp | 扩展 `~/.omp/agent/extensions/shared-memory-context.ts`（会话级按 cwd 缓存一次注入，防击穿 Prompt Cache） | 同扩展 `session_stop` 调 `memory-write-check.py omp` |
+| omp | 扩展 `~/.omp/agent/extensions/shared-memory-context.ts`（会话级按 cwd 缓存一次注入，防击穿 Prompt Cache；切会话/`/new` 时自动失效刷新） | 同扩展 `session_stop` 调 `memory-write-check.py omp` |
+| Pi | 扩展 `~/.pi/agent/extensions/shared-memory-context.ts`（会话级按 cwd 缓存一次注入，切会话/`/new` 时自动失效刷新） | 同扩展 `agent_before_settle` 调 `memory-write-check.py pi` |
 
 所有脚本出错均静默放行、退出码 0，绝不卡住 Agent 启动。
 
@@ -95,7 +97,7 @@ sh ~/.agents/memory/install.sh   # 把 memory-dream / memory-promotion 链接到
 
 ## GitHub 镜像只放框架
 
-公开仓库 https://github.com/pjhpeter/memory 只放框架文件（`README.md`、`.gitignore`、`memory-context.py`、`memory-write-check.py`、`memory-lint.py`、`install.sh`、`sync-github.sh`、`skills/`），**不含任何项目记忆、个人标识、内网地址或本仓库历史**。
+公开仓库 https://github.com/pjhpeter/memory 只放框架文件（`README.md`、`.gitignore`、`memory-context.py`、`memory-write-check.py`、`memory-lint.py`、`memory-sync.py`、`install.sh`、`sync-github.sh`、`skills/`），**不含任何项目记忆、个人标识、内网地址或本仓库历史**。
 
 修改框架文件并推送私有仓库后运行：
 

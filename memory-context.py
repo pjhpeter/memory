@@ -329,6 +329,16 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
     shown_dir = project_dir.replace(os.path.expanduser("~"), "~", 1)
     claude_has_native = skip_project_index_if_claude_linked and _claude_already_linked(cwd, project)
 
+    quiet = is_quiet()
+    sync_hint = (
+        "写完跑 python3 ~/.agents/memory/memory-lint.py，并用 python3 ~/.agents/memory/memory-sync.py -m \"<提交说明>\"（或先 git pull --rebase 再 push）提交推送。"
+    )
+    check_hint = (
+        "本会话已开启自动化静默（AGENTS_MEMORY_QUIET=1），回合结束不会自动拦截漏记，遇到上述长期经验须自行当场落盘并提交推送。"
+        if quiet
+        else "回合结束时有检查，漏记会被拦下一次。"
+    )
+
     if not has_memory_index(project):
         repo_root = _git_main_repo_root(os.path.realpath(cwd)) or os.path.realpath(cwd)
         sections.extend(
@@ -340,7 +350,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "用户纠正了你的做法、说了偏好或习惯、拍板了方案或决策、你踩坑后查清了根因、发现了代码里看不出来但以后还会用到的事实。",
                 f"首次建好目录后，可顺手执行 `python3 ~/.agents/memory/memory-context.py --link-claude '{repo_root}'` 补齐 Claude Code 软链接。",
                 "不用记：只对本次任务有效的一次性指令；看代码、git、issue 就能知道的现状和进度；已写入规则、AGENTS.md、PROTOCOL 或 skill 的事。"
-                "回合结束时有检查，漏记会被拦下一次。",
+                f"{sync_hint}{check_hint}",
             ]
         )
     elif claude_has_native:
@@ -365,7 +375,7 @@ def build_context(cwd, *, skip_project_index_if_claude_linked=False):
                 "以下情况要当场写一条记忆（格式见 ~/.agents/rules/topics/11-memory.md，单条精简控制在 2KB 内，写完补索引并提交推送）："
                 "用户纠正了你的做法、说了偏好或习惯、拍板了方案或决策、你踩坑后查清了根因、发现了代码里看不出来但以后还会用到的事实。"
                 "不用记：只对本次任务有效的一次性指令；看代码、git、issue 就能知道的现状和进度；已写入规则、AGENTS.md、PROTOCOL 或 skill 的事。"
-                "回合结束时有检查，漏记会被拦下一次。",
+                f"{sync_hint}{check_hint}",
                 *filter(None, [dream_reminder(project)]),
                 "",
                 f"## 项目记忆（{shown_dir}/）",

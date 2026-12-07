@@ -3,11 +3,12 @@
 
 用法：
   memory-write-check.py omp --transcript <会话 jsonl> --cwd <目录>   需要拦截时输出理由文本
+  memory-write-check.py pi --transcript <会话 jsonl> --cwd <目录>    需要拦截时输出理由文本
   memory-write-check.py codex-stop                                 从 stdin 读 Codex Stop hook JSON
   memory-write-check.py factory-stop                               从 stdin 读 Factory Droid Stop hook JSON
   memory-write-check.py claude-stop                                从 stdin 读 Claude Code Stop hook JSON
   memory-write-check.py antigravity-stop                           从 stdin 读 Antigravity Stop hook JSON
-同一条用户消息只拦一次：omp 由扩展记录，Codex / Factory / Claude 靠 stop_hook_active，Antigravity 靠 continuationActive。任何异常都放行。
+同一条用户消息只拦一次：omp / pi 由扩展记录，Codex / Factory / Claude 靠 stop_hook_active，Antigravity 靠 continuationActive。任何异常都放行。
 调用方设了 AGENTS_MEMORY_QUIET=1（自动化会话的静默约定，见 memory-context.py）时不检查。
 """
 import importlib.util
@@ -338,7 +339,7 @@ def main(argv):
             json.dump(out, sys.stdout, ensure_ascii=False)
             wrote_json = True
             return 0
-        if argv[:1] == ["omp"]:
+        if argv[:1] in (["omp"], ["pi"]):
             transcript = argv[argv.index("--transcript") + 1]
             cwd = argv[argv.index("--cwd") + 1] if "--cwd" in argv else os.getcwd()
             user, at, assistant = read_omp(transcript)

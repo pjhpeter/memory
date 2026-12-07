@@ -161,10 +161,10 @@ def lint_memory(projects_filter: list[str] | None = None) -> dict[str, object]:
                     errors.append(f"{proj}/{fn} frontmatter type 非法：{tval!r}")
                 for key in ("created_by", "updated_by"):
                     aval = str(fm.get(key) or "")
-                    if aval in BANNED_AUTHORS:
+                    if not aval:
+                        errors.append(f"{proj}/{fn} frontmatter 缺少 {key}")
+                    elif aval in BANNED_AUTHORS:
                         errors.append(f"{proj}/{fn} {key} 使用了非标别名 {aval!r}，请统一改为 {BANNED_AUTHORS[aval]!r}")
-                if not fm.get("updated_by"):
-                    warnings.append(f"{proj}/{fn} 缺少 updated_by")
 
             # 仅在正文（frontmatter 之后）检查 [[wikilink]]
             body = re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.S)
