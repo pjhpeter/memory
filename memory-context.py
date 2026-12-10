@@ -2,7 +2,7 @@
 """按当前工作目录找到对应项目的共用记忆库，叠加 _global/ 跨项目记忆后输出注入上下文。
 
 用法：
-  memory-context.py --cwd <目录>               输出纯文本（omp 扩展与调试用）
+  memory-context.py --cwd <目录>               输出纯文本（omp / Pi 扩展与调试用）
   memory-context.py --link-claude <仓库目录>   为已建记忆的项目补齐 Claude Code 软链接
   memory-context.py codex-session-start        从 stdin 读 Codex SessionStart hook JSON
   memory-context.py factory-session-start      从 stdin 读 Factory SessionStart hook JSON

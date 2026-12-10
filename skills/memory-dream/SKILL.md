@@ -32,9 +32,9 @@ description: 整理共用记忆库 ~/.agents/memory/ 下的 _global 与各项目
    - **删除**：被新代码或新决策推翻的、对应模块/旧架构已整链删除的、仅剩空套话的空心存根、以及全局规则/仓库 `AGENTS.md`/`PROTOCOL.md`/skill 已完整覆盖的。
      - *关于 `feedback` 条目*：仍有效的带决策依据用户偏好不随便删；但若其所约束的旧功能/旧流程已整体废弃，或已正式升格写入全局规则/仓库 `AGENTS.md`/skill，**允许直接删除**（在简报里写明替代出处）。
    - **提议升格**：稳定、多次用到的通用/仓库规范 → 副本先保留，简报单独列出拟写目标与原文，不擅自改规则或 skill。
-   - 所有动过的条目更新 `updated_by` 为规范 Agent 名（如 `codex`/`antigravity`/`factory`/`omp`/`claude`，禁写 `agy`），`created_by` 不动。
+   - 所有动过的条目更新 `updated_by` 为规范 Agent 名（`antigravity`/`codex`/`factory`/`omp`/`claude`/`pi`，禁写 `agy`），`created_by` 必填且建好不动。
 5. **重建索引与复跑静态体检**：`$S/MEMORY.md` 每个存活条目一行（精简 ≤80 字，严禁塞长段正文）、不超过 200 行（建议 ≤60 行）。索引行保留高辨识关键词（核心阈值、错误码、触发条件），**未改动的条目不要顺手把索引摘要改得空泛**。对副本结构与链接做完整核对。
 6. **并发校验、替换并推送**：
    - 若 `diff -ru` 排除 `.dream.lock` 后**没有任何差异**：直接删除 `$M/.dream.lock` 和 `$S`，**不打空提交**，简报「已全量核对 N 条，无实质改动」。
-   - 若有实质改动：确认原件在整理期间无并发变化（`status` 为空且 `<锁 SHA>..HEAD -- <项目>` 为空）→ `rsync -a --delete --exclude .dream.lock "$S/" "$M/"` → 运行 `python3 ~/.agents/memory/memory-lint.py --project <项目>` 确认 0 错误 → 提交并推送：`cd ~/.agents/memory && git add -A -- <项目> && git commit -m "memory(<项目>): dream 整理" && git pull --rebase && git push`。
+   - 若有实质改动：确认原件在整理期间无并发变化（`status` 为空且 `<锁 SHA>..HEAD -- <项目>` 为空）→ `rsync -a --delete --exclude .dream.lock "$S/" "$M/"` → 运行 `python3 ~/.agents/memory/memory-sync.py --path <项目> -m "memory(<项目>): dream 整理"`（内部加锁依次执行 `memory-lint.py`、仅暂存 `<项目>` 提交、`git pull --rebase` 与推送；若需先单独核查可跑 `python3 ~/.agents/memory/memory-lint.py --project <项目>`）。
 7. **解锁并简报**：删除自己持有的 `.dream.lock` 和副本 `$S`，用中文简报增删改迁移统计、**逐条列出被删文件名及替代出处**（规则/文档/合并目标）、关键改写点、未核对项、升格提议及提交 SHA；所有链接按全局规则写裸网址（不用 Markdown `[文字](网址)` 语法）。

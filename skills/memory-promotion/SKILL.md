@@ -36,5 +36,5 @@ description: 给共用记忆库 ~/.agents/memory/ 下 _global 与每个项目出
 1. **升格到规则**：按 `~/.agents/rules/topics/10-rule-editing.md` 写入，运行 `sh ~/.agents/rules/check.sh` 看到「全部通过」。写进业务仓 `AGENTS.md` 的按该仓 Git 规则提分支或等待合并确认，未合并前不提前删对应记忆以防空窗。
 2. **升格到 skill**：编辑源文件（如 `~/.hwf/skills/` 或记忆库 `skills/`）并按该仓库规则验证提交。
 3. 写入生效后，再删掉对应记忆条目和 `MEMORY.md` 索引行。
-4. **改写、迁移、删除**：`updated_by` 写规范 Agent 名（禁 `agy`），删除用 `git rm`，运行 `python3 ~/.agents/memory/memory-lint.py` 确认 0 错误，提交信息用 `memory(<项目>): 升格清单处理`（或 `memory(all): 升格清单处理`），然后 `git pull --rebase && git push`。
+4. **改写、迁移、删除**：`created_by` 与 `updated_by` 均必填且用规范 Agent 名（`antigravity`/`codex`/`factory`/`omp`/`claude`/`pi`，禁写 `agy`；改写已有条目时保留原 `created_by`、只更新 `updated_by`），删除用 `git rm`，然后运行 `python3 ~/.agents/memory/memory-sync.py -m "memory(<项目>): 升格清单处理"`（多项目用 `memory(all): 升格清单处理`，也可加 `--path <项目>` 限定范围；脚本会自动加锁跑 `memory-lint.py`、提交并 `pull --rebase` 后推送）。
 5. 最后汇报实际改了哪些文件、lint 结果和提交 SHA。

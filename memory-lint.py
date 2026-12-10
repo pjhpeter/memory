@@ -5,7 +5,7 @@
 1. 索引 1:1 一致性（缺失文件、孤儿文件、重复索引、超 200 行硬上限）
 2. 跨条目 [[wikilink]] 完整性（支持同项目与 _global/）
 3. Frontmatter 规范（name/description/type 合法、created_by/updated_by 统一规范作者名，禁止非标别名）
-4. 体积与可读性告警（单条 >3KB 告警 / >6KB 报错、单项目 >60 条告警、索引行超 160 字告警）
+4. 体积与可读性告警（单条 >3KB 告警 / >6KB 报错、单项目 >60 条告警、_global >15 条告警、索引行超 160 字告警）
 5. 可选 anchors 代码锚点校验（frontmatter 中若写了 anchors: [path1, path2]，核对本地仓库对应文件是否仍存在）
 
 用法：

@@ -1,6 +1,6 @@
 # memory：所有编码 Agent 共用的长期记忆库
 
-**遇到的问题**：Claude Code、Codex、omp、Factory Droid、Antigravity 等 Agent 每开一个新会话就把之前的事全忘了。用户纠正过的做法、踩过的坑、拍板过的决定，换个会话或换个 Agent 又要再说一遍，就像每天来一个新实习生。
+**遇到的问题**：Claude Code、Codex、omp、Pi、Factory Droid、Antigravity 等 Agent 每开一个新会话就把之前的事全忘了。用户纠正过的做法、踩过的坑、拍板过的决定，换个会话或换个 Agent 又要再说一遍，就像每天来一个新实习生。
 
 **怎么解决**：把这些经验分成「跨项目全局层 `_global/`」和「按项目目录 `<repo>/`」两条线，以纯文本 Markdown 存在同一个 Git 仓库里。每次 Agent 启动时，自动注入 `_global/` + 当前项目的笔记目录；回合结束时检查有没有漏记；平时用零 Token 静态体检与每周深度巡检保持精简高信噪比。
 
@@ -13,12 +13,12 @@
 | 位置 | 作用 |
 | --- | --- |
 | `_global/MEMORY.md` | 跨项目通用层（用户画像、跨仓库工具坑等），所有项目（含多仓父目录）启动时自动叠加载入 |
-| `<项目>/MEMORY.md` | 该项目的笔记目录：每行一条（≤80 字），指向一个笔记文件。只放目录，不放正文 |
-| `<项目>/<名字>.md` | 一条笔记：一件事一个文件，正文建议控制在 2KB 内（超过 3KB 告警、6KB 报错） |
-| `memory-context.py` | 启动时运行：优先按 `git-common-dir` + `origin` 规范仓名识别项目，叠加输出 `_global` + 项目索引，附带实质整理超期与膨胀提醒（已声明静默的自动化会话不附带，见「自动化会话静默」） |
+| `<项目>/MEMORY.md` | 该项目的笔记目录：每行一条（摘要建议 ≤80 字，`memory-lint.py` 对整行含链接超 160 字告警），指向一个笔记文件。只放目录，不放正文 |
+| `<项目>/<名字>.md` | 一条笔记：一件事一个文件，正文建议控制在 2KB 内（`memory-lint.py` >3KB 告警、>6KB 报错；启动膨胀提醒 >4KB 触发） |
+| `memory-context.py` | 启动时运行：优先按 `git-common-dir` + `origin` 规范仓名识别项目，叠加输出 `_global` + 项目索引，附带实质整理超期（>14 天或新增 ≥15 条）与膨胀提醒（项目 >60 条、`_global` >15 条、单条 >4KB；静默会话不附带，见「自动化会话静默」）；另提供 `--link-claude <仓库目录>` 补齐 Claude Code 原生软链 |
 | `memory-write-check.py` | 回合结束时运行：按当前项目与 `_global` 隔离检查（多仓父目录回退检查 `_global`），用户刚说的话像纠正/偏好/决策且无新改动时拦一次（已进规则/文档则回「无需记忆」）；已声明静默的自动化会话不检查 |
-| `memory-lint.py` | 零 Token 静态体检脚本：查索引 1:1 一致性、跨条目 `[[wikilink]]` 断链、frontmatter 与 `created_by`/`updated_by` 作者名规范、`_global` ≤15 条与体积上限、可选 `anchors` 代码锚点是否存在 |
-| `memory-sync.py` | 并发安全提交与推送脚本：加文件排他锁，依次跑 `memory-lint.py`、提交、`git pull --rebase --autostash` 与 `git push`（遇并发拒绝自动再 rebase 重试一次） |
+| `memory-lint.py` | 零 Token 静态体检脚本：查索引 1:1 一致性、跨条目 `[[wikilink]]` 断链、frontmatter 与 `created_by`/`updated_by` 作者名规范、`_global` ≤15 条与体积上限、可选 `anchors` 代码锚点是否存在（支持 `--project` / `--strict` / `--json`） |
+| `memory-sync.py` | 并发安全提交与推送脚本：加文件排他锁，依次跑 `memory-lint.py`、提交、`git pull --rebase --autostash` 与 `git push`（遇并发拒绝自动再 rebase 重试一次；支持 `--path` 限定提交范围、`--push-only` 仅同步推送） |
 | `skills/memory-dream/` | 深度整理记忆的 skill（跑 `memory-lint.py`、核对业务仓重构、合并瘦身删除、禁止打空提交） |
 | `skills/memory-promotion/` | 出「升格清单」与纯浅色交互决策页（支持展开原记忆全文）的 skill |
 | `install.sh` | 把 `skills/` 下的 skill 链接到 `~/.agents/skills/`、`~/.claude/skills/`、`~/.codex/skills/`（兼供 Pi）、`~/.qwen/skills/` 与 `~/.factory/skills/` |
@@ -26,7 +26,7 @@
 
 ### 项目识别与惰性建库
 
-`memory-context.py` 与 `memory-write-check.py` 优先用 `git rev-parse --git-common-dir` 定位真实主仓库，再从 `origin` 远端 URL 提取规范仓库名（因此 worktree 与带后缀克隆目录如 `repo-mr225` 都会自动归到同一主项目，且嵌套的独立 Git 子仓不会被父仓目录名劫持）；非 Git 目录再回退路径段与 `PATH_ALIASES` 匹配，不在任何仓库时只注入 `_global/`。
+`memory-context.py` 与 `memory-write-check.py` 优先用 `git rev-parse --git-common-dir` 定位真实主仓库（若当前子目录本身已单独建库则最深子目录优先），再从 `origin` 远端 URL 提取规范仓库名，无 `origin` 时回退主仓目录名，且全程应用 `PATH_ALIASES` 映射（因此 worktree 与带后缀克隆目录如 `repo-mr225` 都会自动归到同一主项目，且嵌套的独立 Git 子仓不会被父仓目录名劫持）；非 Git 目录再回退路径段与 `PATH_ALIASES` 匹配，不在任何仓库时只注入 `_global/`。
 
 新项目采用**惰性建库**：进入时不建空目录，首次写入记忆时再建 `<项目>/MEMORY.md` 并提交推送。
 
@@ -93,7 +93,7 @@ git clone <你的私有记忆仓库地址> ~/.agents/memory
 sh ~/.agents/memory/install.sh   # 把 memory-dream / memory-promotion 链接到各 Agent
 ```
 
-再按上表给要用的 Agent 配好 hook 或扩展，并在提交后用 `python3 ~/.agents/memory/memory-lint.py` 自检。
+再按上表给要用的 Agent 配好 hook 或扩展（使用 Claude Code 的已有项目主仓可运行 `python3 ~/.agents/memory/memory-context.py --link-claude <仓库目录>` 补齐原生软链），并在提交后用 `python3 ~/.agents/memory/memory-lint.py` 自检。
 
 ## GitHub 镜像只放框架
 

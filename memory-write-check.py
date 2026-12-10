@@ -34,7 +34,7 @@ COMPACTION_PREFIXES = (
     "对话历史已被压缩",
     "This session is being continued from a previous conversation",
 )
-DREAM_SUBJECTS = ("dream 整理", "升格清单处理")
+DREAM_SUBJECTS = ("dream 整理", "升格清单处理", "按体检报告执行纯记忆清理")
 
 _CONTEXT_MODULE = None
 
@@ -262,7 +262,7 @@ def check(user, at, assistant, cwd, *, project=None):
         return (
             f"[记忆检查] 本轮用户的话里有像是纠正、偏好或决策的内容：「…{snippet}…」，但跨项目全局层 {GLOBAL_PROJECT} 记忆库没有新改动。\n"
             f"如果是跨项目通用偏好或工具排障经验，按 ~/.agents/rules/topics/11-memory.md 写进 ~/.agents/memory/{GLOBAL_PROJECT}/"
-            f"（单条精简 ≤2KB，先查已有条目并控制在 ≤15 条），在 MEMORY.md 补索引后提交推送；若属于某个具体项目请写进对应项目目录。\n"
+            f"（单条精简 ≤2KB，先查已有条目并控制在 ≤15 条），在 MEMORY.md 补索引后用 `python3 ~/.agents/memory/memory-sync.py -m \"<提交说明>\"` 体检并推送；若属于某个具体项目请写进对应项目目录。\n"
             f"如果该内容已经或即将写入全局规则、仓库 AGENTS.md、PROTOCOL.md、skill 或只是本次一次性指令，不要重复记进记忆库，回复里写一句「{SKIP_MARK}」即可结束。"
         )
     index_exists = os.path.isfile(os.path.join(MEMORY_ROOT, resolved, "MEMORY.md"))
@@ -274,7 +274,7 @@ def check(user, at, assistant, cwd, *, project=None):
     return (
         f"[记忆检查] 本轮用户的话里有像是纠正、偏好或决策的内容：「…{snippet}…」，但 {resolved}（及 _global）记忆库没有新改动。\n"
         f"如果其中有代码/文档里看不出来、且以后还用得上的长期经验，按 ~/.agents/rules/topics/11-memory.md 的格式写进 "
-        f"~/.agents/memory/{resolved}/{bootstrap_hint}（单条精简 ≤2KB），在 MEMORY.md 补索引，然后提交并推送。\n"
+        f"~/.agents/memory/{resolved}/{bootstrap_hint}（单条精简 ≤2KB），在 MEMORY.md 补索引，然后用 `python3 ~/.agents/memory/memory-sync.py -m \"<提交说明>\"` 体检并推送。\n"
         f"如果该内容已经或即将写入全局规则、仓库 AGENTS.md、PROTOCOL.md、skill 或只是本次一次性指令，不要重复记进记忆库，回复里写一句「{SKIP_MARK}」即可结束。"
     )
 
